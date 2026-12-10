@@ -103,6 +103,24 @@ Koda Init always creates the project in **the directory where you run the comman
 
 The project will be created at `~/proyectos/crm`, not inside `~/proyectos/koda-init/crm`.
 
+### Project name rules
+
+The project name is used as the directory name and as the Docker Compose
+project name, so it must:
+
+- contain only lowercase letters, digits, `-` and `_`
+- start with a letter or a digit
+- be at most 64 characters long
+- be a plain name, not a path (`../crm` or `apps/crm` are rejected)
+
+If the name is invalid, Koda Init suggests a valid one:
+
+```text
+$ ./bin/koda init "Mi Proyecto"
+Invalid project name 'Mi Proyecto': use only lowercase letters, digits, "-" and "_", starting with a letter or digit.
+Did you mean: mi-proyecto
+```
+
 ---
 
 ### Quick start (default configuration)
