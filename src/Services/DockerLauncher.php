@@ -69,18 +69,18 @@ class DockerLauncher
 
             $process->run();
 
-            $output = trim($process->getOutput());
+            $health = $this->parseHealth($process->getOutput());
 
-            if ($output !== '') {
-
-                if (str_contains($output, 'healthy')) {
-                    return;
-                }
+            if ($health === 'healthy') {
+                return;
             }
 
             if ((time() - $start) >= $timeout) {
                 throw new \RuntimeException(
-                    'PostgreSQL did not become healthy in time.'
+                    sprintf(
+                        'PostgreSQL did not become healthy in time (last status: %s).',
+                        $health ?? 'unknown'
+                    )
                 );
             }
 
@@ -124,5 +124,42 @@ class DockerLauncher
 
             sleep(2);
         }
+    }
+
+    /**
+     * Extract the "Health" field from `docker compose ps --format json`.
+     *
+     * Docker Compose < 2.21 prints a JSON array; newer versions print one
+     * JSON object per line. Both formats are supported. Returns null when
+     * no container is listed or the output cannot be parsed.
+     */
+    private function parseHealth(string $output): ?string
+    {
+        $output = trim($output);
+
+        if ($output === '') {
+            return null;
+        }
+
+        $decoded = json_decode($output, true);
+
+        if (is_array($decoded) && array_is_list($decoded)) {
+            $containers = $decoded;
+        } elseif (is_array($decoded)) {
+            $containers = [$decoded];
+        } else {
+            $containers = array_map(
+                fn (string $line) => json_decode($line, true),
+                preg_split('/\R/', $output)
+            );
+        }
+
+        foreach ($containers as $container) {
+            if (is_array($container) && isset($container['Health'])) {
+                return (string) $container['Health'];
+            }
+        }
+
+        return null;
     }
 }
