@@ -1,0 +1,55 @@
+name: Release PHAR
+
+# Builds koda.phar and attaches it to a GitHub release whenever a version
+# tag is pushed:
+#
+#   git tag v0.2.0
+#   git push origin v0.2.0
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history and tags, so Box can embed the version (git describe).
+          fetch-depth: 0
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer, box
+          ini-values: phar.readonly=0
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-dev --prefer-dist --no-progress --optimize-autoloader
+
+      - name: Build PHAR
+        run: box compile
+
+      - name: Smoke test
+        run: |
+          php build/koda.phar --version
+          php build/koda.phar --version | grep -F "${GITHUB_REF_NAME#v}"
+          # An invalid project name must be rejected (exit code 2) without touching Docker.
+          status=0
+          php build/koda.phar init "Invalid Name" || status=$?
+          test "$status" -eq 2
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/koda.phar
+          generate_release_notes: true

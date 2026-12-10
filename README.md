@@ -22,10 +22,13 @@ The goal is to eliminate repetitive project setup and provide a ready-to-develop
 - Run database migrations
 - Install Filament 4
 - Create an administrator account automatically
-- Interactive configuration wizard (custom app port and admin credentials)
+- Interactive configuration wizard (custom ports and admin credentials)
+- Automatic free-port detection, so several projects can run side by side
+- Automatic rollback on failure or Ctrl+C
 - Host-aligned file permissions (no `sudo` needed to delete generated projects on Linux/WSL2)
 - Projects are always created in the directory where you run the command, not inside `koda-init/`
 - Ready-to-use development environment
+- Run it with one command, without installing anything (single-file PHAR)
 
 ---
 
@@ -45,10 +48,11 @@ The goal is to eliminate repetitive project setup and provide a ready-to-develop
 
 Before using Koda Init, ensure the following tools are installed:
 
-- PHP 8.4+
-- Composer
+- PHP 8.4+ (with the `zlib` extension, enabled by default in most builds)
+- Composer (Koda Init uses it to create the Laravel project)
 - Docker
 - Docker Compose
+- `curl` or `wget` (only to run Koda Init without installing it)
 
 Verify your installation:
 
@@ -59,32 +63,90 @@ docker --version
 docker compose version
 ```
 
+> Ctrl+C rollback needs the PHP `pcntl` extension, available on Linux,
+> macOS and WSL2.
+
 ---
 
 ## Installation
 
-Clone the repository:
+There are three ways to use Koda Init. Pick one.
+
+### Option 1: Run without installing (recommended)
+
+Like `npx`, this downloads the latest release to a temporary folder, runs
+it, and deletes it when done. Nothing is installed or left behind.
+
+Run it **from the folder where you want the project to be created**:
 
 ```bash
-git clone https://github.com/SoltDown99/kodainit.git
+curl -fsSL https://raw.githubusercontent.com/SoltDown99/kodainit/master/koda.sh | bash -s -- init crm
+```
+
+Everything after `--` is passed to Koda Init, so all options work:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SoltDown99/kodainit/master/koda.sh | bash -s -- init crm --interactive
+```
+
+Equivalent form, without the pipe:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/SoltDown99/kodainit/master/koda.sh) init crm -i
+```
+
+To use a specific version instead of the latest:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SoltDown99/kodainit/master/koda.sh | KODA_VERSION=v0.2.0 bash -s -- init crm
+```
+
+> Running a script piped from the internet executes code on your machine.
+> You can read [`koda.sh`](koda.sh) first; it only downloads `koda.phar`
+> from this repository's releases and runs it with PHP.
+
+### Option 2: Download the PHAR
+
+`koda.phar` is a single self-contained file published on every
+[release](https://github.com/SoltDown99/kodainit/releases). Download it
+once and reuse it:
+
+```bash
+curl -fsSL -o koda.phar https://github.com/SoltDown99/kodainit/releases/latest/download/koda.phar
+php koda.phar init crm
+```
+
+To call it as `koda` from anywhere, move it to a folder in your `PATH`:
+
+```bash
+chmod +x koda.phar
+mv koda.phar ~/.local/bin/koda
+koda init crm
+```
+
+To update, download it again.
+
+### Option 3: From source
+
+For development or contributing:
+
+```bash
+git clone https://github.com/SoltDown99/kodainit.git koda-init
 cd koda-init
-```
-
-Install dependencies:
-
-```bash
 composer install
-```
-
-Make the CLI executable:
-
-```bash
 chmod +x bin/koda
 ```
+
+Then run `./bin/koda init crm` (or `path/to/koda-init/bin/koda init crm`
+from another folder).
 
 ---
 
 ## Usage
+
+The examples below use `./bin/koda` (Option 3). With the other options,
+replace it with `php koda.phar`, `koda`, or the `curl ... | bash -s --`
+one-liner; the arguments are the same.
 
 ### Project location
 
@@ -348,13 +410,40 @@ Password: secret
 
 ```text
 koda-init/
+├── .github/workflows/
+│   └── release.yml    ← builds koda.phar on every version tag
 ├── bin/
+│   └── koda           ← CLI entrypoint
 ├── src/
 │   ├── Commands/
 │   └── Services/
-├── templates/
+├── templates/         ← Docker / Nginx stubs copied into new projects
+├── box.json           ← PHAR build configuration (Box)
+├── koda.sh            ← run-without-installing launcher
 ├── composer.json
 └── README.md
+```
+
+---
+
+## Releasing (maintainers)
+
+Releases are automated. Push a version tag and GitHub Actions builds
+`koda.phar`, checks it, and attaches it to a new GitHub release:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+From then on, `koda.sh` and the "latest" download link serve that version.
+
+To build the PHAR locally, install [Box](https://github.com/box-project/box)
+and run:
+
+```bash
+composer install --no-dev
+php -d phar.readonly=0 box.phar compile    # output: build/koda.phar
 ```
 
 ---
@@ -369,7 +458,8 @@ koda-init/
 - [x] Project configuration wizard (`--interactive` flag)
 - [x] Host-aligned file permissions (no `sudo` on delete)
 - [x] Projects created in the caller's working directory
-- [ ] Global Composer installation (`composer global require`)
+- [x] Run without installing (`koda.sh` + PHAR on GitHub releases)
+- [ ] Global Composer installation (`composer global require`): the entrypoint already supports it; it needs the package to be published on Packagist
 
 ### v0.3.0
 
