@@ -21,6 +21,7 @@ use KodaInit\Services\MigrationRunner;
 use KodaInit\Services\FilamentInstaller;
 use KodaInit\Services\AdminUserCreator;
 use KodaInit\Services\PortChecker;
+use KodaInit\Services\RequirementsChecker;
 
 class InitCommand extends Command implements SignalableCommandInterface
 {
@@ -143,6 +144,12 @@ class InitCommand extends Command implements SignalableCommandInterface
             return Command::FAILURE;
         }
 
+        // Check the tools before asking anything, so a stopped Docker does
+        // not make the user answer every question just to fail afterwards.
+        if (! $this->checkRequirements($output)) {
+            return Command::FAILURE;
+        }
+
         $config = $this->resolveConfiguration($input, $output);
 
         if ($config === null) {
@@ -166,12 +173,6 @@ class InitCommand extends Command implements SignalableCommandInterface
         $this->keepOnFailure  = (bool) $input->getOption('keep-on-failure');
 
         try {
-
-            $output->writeln(
-                '<info>Checking Docker installation...</info>'
-            );
-
-            $dockerLauncher->checkDocker();
 
             // From here on, an interruption must clean up after itself.
             $this->creationStarted = true;
@@ -345,6 +346,35 @@ class InitCommand extends Command implements SignalableCommandInterface
 
             return Command::FAILURE;
         }
+    }
+
+    /**
+     * Print the result of the requirements check. Returns false if any
+     * requirement is missing.
+     */
+    private function checkRequirements(OutputInterface $output): bool
+    {
+        $output->writeln('<info>Checking requirements (Composer, Docker, Docker Compose)...</info>');
+
+        $problems = (new RequirementsChecker())->check();
+
+        if ($problems === []) {
+            return true;
+        }
+
+        $output->writeln('');
+        $output->writeln('<error>Some requirements are missing:</error>');
+        $output->writeln('');
+
+        foreach ($problems as $problem) {
+            $output->writeln("  <fg=red>✗</> {$problem['problem']}");
+            $output->writeln("    <comment>→ {$problem['hint']}</comment>");
+        }
+
+        $output->writeln('');
+        $output->writeln('Nothing was created. Fix the above and run the command again.');
+
+        return false;
     }
 
     /**

@@ -63,6 +63,19 @@ docker --version
 docker compose version
 ```
 
+Koda Init checks these automatically before creating anything (and
+before asking any question in interactive mode). If something is
+missing, it says what and how to fix it, for example:
+
+```text
+Some requirements are missing:
+
+  ✗ The Docker daemon is not running.
+    → Start Docker Desktop on Windows and check that WSL integration is enabled for this distro.
+
+Nothing was created. Fix the above and run the command again.
+```
+
 > Ctrl+C rollback needs the PHP `pcntl` extension, available on Linux,
 > macOS and WSL2.
 

@@ -6,16 +6,6 @@ use Symfony\Component\Process\Process;
 
 class DockerLauncher
 {
-    public function checkDocker(): void
-    {
-        $process = new Process([
-            'docker',
-            '--version'
-        ]);
-
-        $process->mustRun();
-    }
-
     public function build(string $projectPath): void
     {
         $process = new Process([
