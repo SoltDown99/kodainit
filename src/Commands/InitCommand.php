@@ -199,7 +199,7 @@ class InitCommand extends Command implements SignalableCommandInterface
 
             $envConfigurator = new EnvConfigurator();
 
-            $envConfigurator->configure($projectPath, $appPort, $dbPort);
+            $envConfigurator->configure($projectPath, $name, $appPort, $dbPort);
 
             $output->writeln(
                 '<info>Building Docker images...</info>'

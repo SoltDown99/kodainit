@@ -278,8 +278,11 @@ Pressing **Enter** on any prompt accepts the default value shown in brackets.
 Regardless of the mode used, Koda Init will automatically:
 
 1. Create a new Laravel project in your current directory
-2. Generate Docker configuration (using the configured app port)
-3. Configure PostgreSQL
+2. Generate Docker configuration (using the configured ports)
+3. Configure the environment in both `.env` and `.env.example`: project
+   name (`APP_NAME`), `APP_URL` with the app port, the PostgreSQL
+   connection, and the host ports. The unused SQLite database
+   (`database/database.sqlite`) that Laravel creates by default is removed.
 4. Build Docker images
 5. Start containers
 6. Install Filament
