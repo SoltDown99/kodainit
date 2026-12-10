@@ -165,6 +165,12 @@ If any step fails, Koda Init rolls back automatically: it runs
 Docker files were already generated) and deletes the project directory,
 so you can simply run the command again.
 
+The same rollback runs if you interrupt the process with **Ctrl+C**
+(or it receives `SIGTERM`); the command then exits with code `130`.
+Interrupting during the interactive questions just aborts, since nothing
+has been created yet. Signal handling requires the PHP `pcntl` extension
+(available on Linux, macOS and WSL2; not on native Windows).
+
 To keep everything in place for debugging, pass `--keep-on-failure`:
 
 ```bash

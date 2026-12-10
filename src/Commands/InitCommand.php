@@ -4,11 +4,13 @@ namespace KodaInit\Commands;
 
 use Throwable;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Command\SignalableCommandInterface;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Question\Question;
+use Symfony\Component\Console\Terminal;
 use Symfony\Component\Filesystem\Filesystem;
 use KodaInit\Services\LaravelInstaller;
 use KodaInit\Services\DockerGenerator;
@@ -18,8 +20,11 @@ use KodaInit\Services\MigrationRunner;
 use KodaInit\Services\FilamentInstaller;
 use KodaInit\Services\AdminUserCreator;
 
-class InitCommand extends Command
+class InitCommand extends Command implements SignalableCommandInterface
 {
+    /** Exit code conventionally used when a process is interrupted by SIGINT (128 + 2). */
+    private const EXIT_INTERRUPTED = 130;
+
     private const DEFAULT_APP_PORT = 8888;
 
     private const DEFAULT_ADMIN_NAME = 'Administrator';
@@ -27,6 +32,26 @@ class InitCommand extends Command
     private const DEFAULT_ADMIN_EMAIL = 'admin@koda.local';
 
     private const DEFAULT_ADMIN_PASSWORD = 'password';
+
+    /**
+     * State shared with handleSignal(), which runs outside execute()'s
+     * call flow when the user presses Ctrl+C.
+     */
+    private ?string $projectPath = null;
+
+    private ?string $projectName = null;
+
+    private ?DockerLauncher $dockerLauncher = null;
+
+    private ?OutputInterface $output = null;
+
+    private bool $keepOnFailure = false;
+
+    /** True once the project directory may have been created on disk. */
+    private bool $creationStarted = false;
+
+    /** True while a rollback is running, to handle a second Ctrl+C. */
+    private bool $rollingBack = false;
 
     protected function configure(): void
     {
@@ -82,6 +107,12 @@ class InitCommand extends Command
 
         $dockerLauncher = new DockerLauncher();
 
+        $this->projectPath    = $projectPath;
+        $this->projectName    = $name;
+        $this->dockerLauncher = $dockerLauncher;
+        $this->output         = $output;
+        $this->keepOnFailure  = (bool) $input->getOption('keep-on-failure');
+
         try {
 
             $output->writeln(
@@ -89,6 +120,9 @@ class InitCommand extends Command
             );
 
             $dockerLauncher->checkDocker();
+
+            // From here on, an interruption must clean up after itself.
+            $this->creationStarted = true;
 
             $output->writeln(
                 "<info>Creating Laravel 12 project: {$name}</info>"
@@ -227,6 +261,8 @@ class InitCommand extends Command
 
             $output->writeln('');
 
+            $this->creationStarted = false;
+
             return Command::SUCCESS;
 
         } catch (Throwable $e) {
@@ -249,19 +285,100 @@ class InitCommand extends Command
 
             $output->writeln('');
 
-            if ($input->getOption('keep-on-failure')) {
-                $output->writeln(
-                    "<comment>--keep-on-failure set: leaving '{$projectPath}' and its containers in place.</comment>"
-                );
-                $output->writeln(
-                    "<comment>Clean up manually with:</comment> cd {$projectPath} && docker compose down -v --rmi local && cd .. && rm -rf {$name}"
-                );
-                $output->writeln('');
-            } else {
-                $this->rollback($projectPath, $dockerLauncher, $output);
-            }
+            $this->cleanUpAfterFailure();
 
             return Command::FAILURE;
+        }
+    }
+
+    public function getSubscribedSignals(): array
+    {
+        return [\SIGINT, \SIGTERM];
+    }
+
+    /**
+     * Called asynchronously when the user presses Ctrl+C (SIGINT) or the
+     * process receives SIGTERM. Returning an int makes Symfony exit with it.
+     */
+    public function handleSignal(int $signal, int|false $previousExitCode = 0): int|false
+    {
+        $output = $this->output;
+
+        // Ctrl+C while the rollback triggered by an error is running: stop
+        // immediately. (A second Ctrl+C during a rollback that was itself
+        // started by Ctrl+C never gets here: PHP does not re-enter a signal
+        // handler, so that one only kills the current child process, e.g.
+        // `docker compose down`, and the rollback continues.)
+        if ($this->rollingBack) {
+            $output?->writeln('');
+            $output?->writeln('<error>Rollback interrupted. Some resources may remain.</error>');
+            $this->printManualCleanupHint();
+
+            return self::EXIT_INTERRUPTED;
+        }
+
+        // Interrupted during the prompts (e.g. hidden password input):
+        // nothing was created, just make sure the terminal echoes again.
+        if (! $this->creationStarted) {
+            $this->restoreTerminalEcho();
+            $output?->writeln('');
+            $output?->writeln('<comment>Aborted.</comment>');
+
+            return self::EXIT_INTERRUPTED;
+        }
+
+        $output?->writeln('');
+        $output?->writeln('');
+        $output?->writeln('<error>Interrupted by user.</error>');
+        $output?->writeln('');
+
+        $this->cleanUpAfterFailure();
+
+        return self::EXIT_INTERRUPTED;
+    }
+
+    /**
+     * Roll back a failed or interrupted creation, unless --keep-on-failure
+     * was given, in which case only print how to clean up manually.
+     */
+    private function cleanUpAfterFailure(): void
+    {
+        $this->creationStarted = false;
+
+        if ($this->keepOnFailure) {
+            $this->output?->writeln(
+                "<comment>--keep-on-failure set: leaving '{$this->projectPath}' and its containers in place.</comment>"
+            );
+            $this->printManualCleanupHint();
+
+            return;
+        }
+
+        $this->rollingBack = true;
+
+        try {
+            $this->rollback($this->projectPath, $this->dockerLauncher, $this->output);
+        } finally {
+            $this->rollingBack = false;
+        }
+    }
+
+    private function printManualCleanupHint(): void
+    {
+        if ($this->projectPath === null || ! is_dir($this->projectPath)) {
+            return;
+        }
+
+        $this->output?->writeln(
+            "<comment>Clean up manually with:</comment> cd {$this->projectPath} && docker compose down -v --rmi local && cd .. && rm -rf {$this->projectName}"
+        );
+        $this->output?->writeln('');
+    }
+
+    private function restoreTerminalEcho(): void
+    {
+        if (\DIRECTORY_SEPARATOR !== '\\' && Terminal::hasSttyAvailable()) {
+            @shell_exec('stty echo 2>/dev/null');
         }
     }
 
@@ -298,7 +415,7 @@ class InitCommand extends Command
         $output->writeln("<info>  Deleting {$projectPath}...</info>");
 
         try {
-            (new Filesystem())->remove($projectPath);
+            $this->removeDirectory($projectPath);
         } catch (Throwable $e) {
             $output->writeln(
                 "<comment>  Could not delete '{$projectPath}': {$e->getMessage()}</comment>"
@@ -488,5 +605,31 @@ class InitCommand extends Command
         );
 
         return null;
+    }
+
+    /**
+     * Delete the project directory. After Ctrl+C, the interrupted child
+     * process (composer, docker build...) may still be finishing and
+     * writing files, so retry a couple of times before giving up.
+     */
+    private function removeDirectory(string $path): void
+    {
+        $filesystem = new Filesystem();
+
+        $attempts = 3;
+
+        for ($i = 1; ; $i++) {
+            try {
+                $filesystem->remove($path);
+
+                return;
+            } catch (Throwable $e) {
+                if ($i >= $attempts) {
+                    throw $e;
+                }
+
+                sleep(1);
+            }
+        }
     }
 }
