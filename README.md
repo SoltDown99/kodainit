@@ -131,9 +131,39 @@ Create a new project with the default settings:
 ./bin/koda init crm
 ```
 
-This uses the default application port (`8888`) and the default
-administrator account (`admin@koda.local` / `password`), without asking
-any questions.
+This uses the default ports (`8888` for the app, `54320` for PostgreSQL)
+and the default administrator account (`admin@koda.local` / `password`),
+without asking any questions.
+
+---
+
+### Ports
+
+Each generated project publishes two ports on your machine:
+
+| Service    | Default | Option      | `.env` variable   |
+| ---------- | ------- | ----------- | ----------------- |
+| App (Nginx)| `8888`  | `--port`, `-p` | `APP_PORT`   |
+| PostgreSQL | `54320` | `--db-port` | `FORWARD_DB_PORT` |
+
+The defaults are deliberately uncommon (not `80`, `8080`, `8000` or
+`5432`) to avoid clashing with other local services.
+
+Before creating anything, Koda Init checks that the ports are free:
+
+- **Default ports:** if a default port is taken (for example by another
+  project generated with Koda Init), the next free one is used and you are
+  told so: `Application port 8888 is already in use; using 8889 instead.`
+- **Ports you choose:** if the port is taken, the command stops and
+  suggests a free one.
+
+```bash
+./bin/koda init crm --port=9000 --db-port=54400
+```
+
+The ports are stored in the project's `.env` (`APP_PORT`,
+`FORWARD_DB_PORT`, and `APP_URL`). To move an existing project to other
+ports, edit them there and run `docker compose up -d`.
 
 ---
 
@@ -152,7 +182,12 @@ Use the `--interactive` (or `-i`) flag to customize the project during creation:
 In interactive mode, Koda Init will ask for:
 
 - **Application port** — the host port used to access the app via Nginx
-  (default: `8888`). Must be a number between `1` and `65535`.
+  (default: `8888`, or the next free one).
+- **PostgreSQL port** — the host port to connect to the database from your
+  machine (default: `54320`, or the next free one).
+
+  Ports must be numbers between `1` and `65535`; a port already in use is
+  rejected and asked again.
 - **Administrator name** (default: `Administrator`)
 - **Administrator email** (default: `admin@koda.local`), validated as a
   proper email address.
@@ -297,6 +332,16 @@ Password: password
 
 > Change the administrator credentials immediately after the first login.
 
+Database (from your machine, e.g. TablePlus or DBeaver):
+
+```text
+Host:     localhost
+Port:     54320   (or the one you configured)
+Database: laravel
+User:     laravel
+Password: secret
+```
+
 ---
 
 ## Koda Init Project Structure
@@ -319,7 +364,8 @@ koda-init/
 ### v0.2.0
 
 - [x] Custom admin credentials
-- [x] Custom ports
+- [x] Custom ports (`--port`, `--db-port`)
+- [x] Port availability check (detect ports already in use on the host)
 - [x] Project configuration wizard (`--interactive` flag)
 - [x] Host-aligned file permissions (no `sudo` on delete)
 - [x] Projects created in the caller's working directory
@@ -331,7 +377,6 @@ koda-init/
 - Optional Queue worker
 - Mailpit support
 - HTTPS local development
-- Port availability check (detect ports already in use on the host)
 
 ### v1.0.0
 

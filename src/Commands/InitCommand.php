@@ -20,6 +20,7 @@ use KodaInit\Services\DockerLauncher;
 use KodaInit\Services\MigrationRunner;
 use KodaInit\Services\FilamentInstaller;
 use KodaInit\Services\AdminUserCreator;
+use KodaInit\Services\PortChecker;
 
 class InitCommand extends Command implements SignalableCommandInterface
 {
@@ -27,6 +28,12 @@ class InitCommand extends Command implements SignalableCommandInterface
     private const EXIT_INTERRUPTED = 130;
 
     private const DEFAULT_APP_PORT = 8888;
+
+    /**
+     * Host port PostgreSQL is published on. Deliberately not 5432, so it does
+     * not clash with a local PostgreSQL or with other Docker projects.
+     */
+    private const DEFAULT_DB_PORT = 54320;
 
     private const DEFAULT_ADMIN_NAME = 'Administrator';
 
@@ -80,7 +87,19 @@ class InitCommand extends Command implements SignalableCommandInterface
                 'interactive',
                 'i',
                 InputOption::VALUE_NONE,
-                'Ask for project configuration (app port, admin credentials) before creating the project'
+                'Ask for project configuration (ports, admin credentials) before creating the project'
+            )
+            ->addOption(
+                'port',
+                'p',
+                InputOption::VALUE_REQUIRED,
+                sprintf('Host port for the application (default: %d, or the next free one)', self::DEFAULT_APP_PORT)
+            )
+            ->addOption(
+                'db-port',
+                null,
+                InputOption::VALUE_REQUIRED,
+                sprintf('Host port for PostgreSQL (default: %d, or the next free one)', self::DEFAULT_DB_PORT)
             )
             ->addOption(
                 'keep-on-failure',
@@ -130,7 +149,13 @@ class InitCommand extends Command implements SignalableCommandInterface
             return Command::FAILURE;
         }
 
-        [$appPort, $adminName, $adminEmail, $adminPassword] = $config;
+        [
+            'appPort'       => $appPort,
+            'dbPort'        => $dbPort,
+            'adminName'     => $adminName,
+            'adminEmail'    => $adminEmail,
+            'adminPassword' => $adminPassword,
+        ] = $config;
 
         $dockerLauncher = new DockerLauncher();
 
@@ -165,7 +190,7 @@ class InitCommand extends Command implements SignalableCommandInterface
 
             $dockerGenerator = new DockerGenerator();
 
-            $dockerGenerator->generate($projectPath, $appPort);
+            $dockerGenerator->generate($projectPath, $appPort, $dbPort);
 
             $output->writeln(
                 '<info>Configuring environment...</info>'
@@ -173,7 +198,7 @@ class InitCommand extends Command implements SignalableCommandInterface
 
             $envConfigurator = new EnvConfigurator();
 
-            $envConfigurator->configure($projectPath);
+            $envConfigurator->configure($projectPath, $appPort, $dbPort);
 
             $output->writeln(
                 '<info>Building Docker images...</info>'
@@ -266,6 +291,10 @@ class InitCommand extends Command implements SignalableCommandInterface
 
             $output->writeln(
                 "<info>Admin Panel:</info> http://localhost:{$appPort}/admin"
+            );
+
+            $output->writeln(
+                "<info>PostgreSQL:</info> localhost:{$dbPort} (database: laravel, user: laravel, password: secret)"
             );
 
             $output->writeln(
@@ -514,66 +543,54 @@ class InitCommand extends Command implements SignalableCommandInterface
     /**
      * Resolve project configuration values.
      *
-     * Returns [appPort, adminName, adminEmail, adminPassword] or null on
-     * invalid input.
+     * Returns null on invalid input (an error has already been printed).
      *
-     * @return array{0:int,1:string,2:string,3:string}|null
+     * @return array{appPort:int,dbPort:int,adminName:string,adminEmail:string,adminPassword:string}|null
      */
     private function resolveConfiguration(
         InputInterface $input,
         OutputInterface $output
     ): ?array {
 
-        if (! $input->getOption('interactive')) {
-            return [
-                self::DEFAULT_APP_PORT,
-                self::DEFAULT_ADMIN_NAME,
-                self::DEFAULT_ADMIN_EMAIL,
-                self::DEFAULT_ADMIN_PASSWORD,
-            ];
-        }
+        $interactive = (bool) $input->getOption('interactive');
 
         $helper = $this->getHelper('question');
 
-        $output->writeln('<info>Project configuration</info>');
-        $output->writeln('<comment>Press Enter to accept the default value shown in brackets.</comment>');
-        $output->writeln('');
+        $portChecker = new PortChecker();
 
-        // App port
-        $portQuestion = new Question(
-            sprintf(
-                'Application port [%d]: ',
-                self::DEFAULT_APP_PORT
-            ),
-            (string) self::DEFAULT_APP_PORT
+        if ($interactive) {
+            $output->writeln('<info>Project configuration</info>');
+            $output->writeln('<comment>Press Enter to accept the default value shown in brackets.</comment>');
+            $output->writeln('');
+        }
+
+        $appPort = $this->resolvePort(
+            $input, $output, $helper, $portChecker,
+            'port', 'Application port', self::DEFAULT_APP_PORT, [], $interactive
         );
 
-        $portQuestion->setValidator(function ($answer) {
+        if ($appPort === null) {
+            return null;
+        }
 
-            $answer = trim((string) $answer);
+        $dbPort = $this->resolvePort(
+            $input, $output, $helper, $portChecker,
+            'db-port', 'PostgreSQL port', self::DEFAULT_DB_PORT, [$appPort], $interactive
+        );
 
-            if ($answer === '') {
-                return self::DEFAULT_APP_PORT;
-            }
+        if ($dbPort === null) {
+            return null;
+        }
 
-            if (! ctype_digit($answer)) {
-                throw new \RuntimeException(
-                    'Port must be a number.'
-                );
-            }
-
-            $port = (int) $answer;
-
-            if ($port < 1 || $port > 65535) {
-                throw new \RuntimeException(
-                    'Port must be between 1 and 65535.'
-                );
-            }
-
-            return $port;
-        });
-
-        $appPort = $helper->ask($input, $output, $portQuestion);
+        if (! $interactive) {
+            return [
+                'appPort'       => $appPort,
+                'dbPort'        => $dbPort,
+                'adminName'     => self::DEFAULT_ADMIN_NAME,
+                'adminEmail'    => self::DEFAULT_ADMIN_EMAIL,
+                'adminPassword' => self::DEFAULT_ADMIN_PASSWORD,
+            ];
+        }
 
         // Admin name
         $nameQuestion = new Question(
@@ -630,7 +647,139 @@ class InitCommand extends Command implements SignalableCommandInterface
 
         $output->writeln('');
 
-        return [$appPort, $adminName, $adminEmail, $adminPassword];
+        return [
+            'appPort'       => $appPort,
+            'dbPort'        => $dbPort,
+            'adminName'     => $adminName,
+            'adminEmail'    => $adminEmail,
+            'adminPassword' => $adminPassword,
+        ];
+    }
+
+    /**
+     * Decide which host port to use for one service.
+     *
+     * - Given with --port / --db-port: must be valid and free, else error.
+     * - Interactive: asks, proposing the first free port from the default;
+     *   a busy port is rejected and asked again.
+     * - Otherwise: the default, or the next free port if it is taken.
+     *
+     * @param int[] $exclude Ports already assigned to other services.
+     */
+    private function resolvePort(
+        InputInterface $input,
+        OutputInterface $output,
+        $helper,
+        PortChecker $portChecker,
+        string $option,
+        string $label,
+        int $default,
+        array $exclude,
+        bool $interactive
+    ): ?int {
+
+        $given = $input->getOption($option);
+
+        if ($given !== null) {
+
+            try {
+                $port = $this->parsePort((string) $given);
+                $this->assertPortUsable($port, $exclude, $portChecker);
+            } catch (\RuntimeException $e) {
+                $output->writeln("<error>--{$option}: {$e->getMessage()}</error>");
+
+                return null;
+            }
+
+            return $port;
+        }
+
+        $proposed = $portChecker->findFreePort($default, $exclude);
+
+        if ($proposed === null) {
+            $output->writeln(
+                "<error>No free port found near {$default} for {$label}. Choose one with --{$option}.</error>"
+            );
+
+            return null;
+        }
+
+        if (! $interactive) {
+
+            if ($proposed !== $default) {
+                $output->writeln(
+                    "<comment>{$label} {$default} is already in use; using {$proposed} instead.</comment>"
+                );
+            }
+
+            return $proposed;
+        }
+
+        $question = new Question(
+            sprintf('%s [%d]: ', $label, $proposed),
+            (string) $proposed
+        );
+
+        $question->setValidator(function ($answer) use ($proposed, $exclude, $portChecker) {
+
+            $answer = trim((string) $answer);
+
+            if ($answer === '') {
+                return $proposed;
+            }
+
+            $port = $this->parsePort($answer);
+
+            $this->assertPortUsable($port, $exclude, $portChecker);
+
+            return $port;
+        });
+
+        return $helper->ask($input, $output, $question);
+    }
+
+    /**
+     * @throws \RuntimeException if the value is not a valid port number.
+     */
+    private function parsePort(string $value): int
+    {
+        $value = trim($value);
+
+        if (! ctype_digit($value)) {
+            throw new \RuntimeException('Port must be a number.');
+        }
+
+        $port = (int) $value;
+
+        if ($port < 1 || $port > 65535) {
+            throw new \RuntimeException('Port must be between 1 and 65535.');
+        }
+
+        return $port;
+    }
+
+    /**
+     * @param int[] $exclude
+     *
+     * @throws \RuntimeException if the port is taken or already assigned.
+     */
+    private function assertPortUsable(int $port, array $exclude, PortChecker $portChecker): void
+    {
+        if (in_array($port, $exclude, true)) {
+            throw new \RuntimeException(
+                "Port {$port} is already used by another service of this project."
+            );
+        }
+
+        if ($portChecker->isInUse($port)) {
+
+            $free = $portChecker->findFreePort($port + 1, $exclude);
+
+            throw new \RuntimeException(
+                "Port {$port} is already in use on this machine."
+                . ($free !== null ? " Try {$free}." : '')
+            );
+        }
     }
 
     private function askForPassword(

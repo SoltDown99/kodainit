@@ -16,7 +16,11 @@ class DockerGenerator
 
     private const FALLBACK_GID = 1000;
 
-    public function generate(string $projectPath, int $appPort = 8888): void
+    public function generate(
+        string $projectPath,
+        int $appPort = 8888,
+        int $dbPort = 54320
+    ): void
     {
         $this->createDirectories($projectPath);
 
@@ -27,6 +31,7 @@ class DockerGenerator
             $projectPath . '/docker-compose.yml',
             [
                 '{{APP_PORT}}' => (string) $appPort,
+                '{{DB_PORT}}'  => (string) $dbPort,
                 '{{HOST_UID}}' => (string) $uid,
                 '{{HOST_GID}}' => (string) $gid,
             ]
