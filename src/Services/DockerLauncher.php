@@ -47,6 +47,34 @@ class DockerLauncher
         });
     }
 
+    /**
+     * Stop and remove the project's containers, networks, volumes and
+     * locally built images. Used to roll back a failed project creation,
+     * so it never throws: returns whether the command succeeded.
+     */
+    public function down(string $projectPath): bool
+    {
+        $process = new Process([
+            'docker',
+            'compose',
+            'down',
+            '--volumes',
+            '--remove-orphans',
+            '--rmi',
+            'local',
+        ], $projectPath);
+
+        $process->setTimeout(120);
+
+        try {
+            $process->run();
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return $process->isSuccessful();
+    }
+
     public function waitForDatabase(
         string $projectPath,
         int $timeout = 60

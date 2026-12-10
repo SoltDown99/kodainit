@@ -9,6 +9,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Question\Question;
+use Symfony\Component\Filesystem\Filesystem;
 use KodaInit\Services\LaravelInstaller;
 use KodaInit\Services\DockerGenerator;
 use KodaInit\Services\EnvConfigurator;
@@ -44,6 +45,12 @@ class InitCommand extends Command
                 'i',
                 InputOption::VALUE_NONE,
                 'Ask for project configuration (app port, admin credentials) before creating the project'
+            )
+            ->addOption(
+                'keep-on-failure',
+                null,
+                InputOption::VALUE_NONE,
+                'Do not remove the project directory and containers if creation fails (useful for debugging)'
             );
     }
 
@@ -73,9 +80,9 @@ class InitCommand extends Command
 
         [$appPort, $adminName, $adminEmail, $adminPassword] = $config;
 
-        try {
+        $dockerLauncher = new DockerLauncher();
 
-            $dockerLauncher = new DockerLauncher();
+        try {
 
             $output->writeln(
                 '<info>Checking Docker installation...</info>'
@@ -242,8 +249,70 @@ class InitCommand extends Command
 
             $output->writeln('');
 
+            if ($input->getOption('keep-on-failure')) {
+                $output->writeln(
+                    "<comment>--keep-on-failure set: leaving '{$projectPath}' and its containers in place.</comment>"
+                );
+                $output->writeln(
+                    "<comment>Clean up manually with:</comment> cd {$projectPath} && docker compose down -v --rmi local && cd .. && rm -rf {$name}"
+                );
+                $output->writeln('');
+            } else {
+                $this->rollback($projectPath, $dockerLauncher, $output);
+            }
+
             return Command::FAILURE;
         }
+    }
+
+    /**
+     * Undo a failed project creation: tear down any Docker resources the
+     * project started and delete the project directory.
+     *
+     * Only called after the "directory already exists" guard passed, so
+     * anything at $projectPath was created by this run.
+     */
+    private function rollback(
+        string $projectPath,
+        DockerLauncher $dockerLauncher,
+        OutputInterface $output
+    ): void {
+
+        if (! is_dir($projectPath)) {
+            return;
+        }
+
+        $output->writeln('<info>Rolling back: removing created resources...</info>');
+
+        if (file_exists($projectPath . '/docker-compose.yml')) {
+
+            $output->writeln('<info>  Stopping containers and removing volumes...</info>');
+
+            if (! $dockerLauncher->down($projectPath)) {
+                $output->writeln(
+                    '<comment>  Could not run "docker compose down". Some containers, volumes or images may remain.</comment>'
+                );
+            }
+        }
+
+        $output->writeln("<info>  Deleting {$projectPath}...</info>");
+
+        try {
+            (new Filesystem())->remove($projectPath);
+        } catch (Throwable $e) {
+            $output->writeln(
+                "<comment>  Could not delete '{$projectPath}': {$e->getMessage()}</comment>"
+            );
+            $output->writeln(
+                "<comment>  Remove it manually (it may need sudo if files are owned by root).</comment>"
+            );
+            $output->writeln('');
+
+            return;
+        }
+
+        $output->writeln('<info>Rollback complete.</info>');
+        $output->writeln('');
     }
 
     /**

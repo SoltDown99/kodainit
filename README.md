@@ -158,6 +158,19 @@ Regardless of the mode used, Koda Init will automatically:
 7. Run migrations
 8. Create an administrator account (using the configured credentials)
 
+### Failure handling
+
+If any step fails, Koda Init rolls back automatically: it runs
+`docker compose down --volumes --remove-orphans --rmi local` (when the
+Docker files were already generated) and deletes the project directory,
+so you can simply run the command again.
+
+To keep everything in place for debugging, pass `--keep-on-failure`:
+
+```bash
+./bin/koda init crm --keep-on-failure
+```
+
 ---
 
 ## Generated Project Structure
