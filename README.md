@@ -34,13 +34,18 @@ The goal is to eliminate repetitive project setup and provide a ready-to-develop
 
 ## Stack
 
-| Component  | Version |
-| ---------- | ------- |
-| PHP        | 8.4     |
-| Laravel    | 12      |
-| PostgreSQL | 17      |
-| Nginx      | Latest  |
-| Filament   | 4       |
+| Component  | Version | Docker image          |
+| ---------- | ------- | --------------------- |
+| PHP        | 8.4     | `php:8.4-fpm-trixie`  |
+| Laravel    | 12      |                       |
+| PostgreSQL | 17      | `postgres:17-trixie`  |
+| Nginx      | 1.30    | `nginx:1.30-alpine`   |
+| Composer   | 2.11    | `composer:2.11`       |
+| Filament   | 4       |                       |
+
+Images are pinned to a release line: they still receive patch updates,
+but a new major version or Debian release never changes a generated
+project by surprise.
 
 ---
 

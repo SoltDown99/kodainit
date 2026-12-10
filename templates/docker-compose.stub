@@ -15,14 +15,17 @@ services:
     volumes:
       - .:/var/www/html
 
+    # Start the app only once PostgreSQL accepts connections (see its healthcheck).
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
 
     networks:
       - koda
 
   nginx:
-    image: nginx:alpine
+    # 1.30 is nginx's current stable line.
+    image: nginx:1.30-alpine
 
     restart: unless-stopped
 
@@ -40,7 +43,9 @@ services:
       - koda
 
   postgres:
-    image: postgres:17
+    # Pinned to the Debian release too: a different glibc can change text
+    # sorting and corrupt indexes of an existing database.
+    image: postgres:17-trixie
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U laravel"]

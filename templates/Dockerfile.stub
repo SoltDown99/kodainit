@@ -1,4 +1,7 @@
-FROM php:8.4-fpm
+# Image versions are pinned to a release line (PHP 8.4 on Debian trixie)
+# so builds are reproducible: patch updates still arrive, but a new
+# Debian release cannot silently rename the apt packages below.
+FROM php:8.4-fpm-trixie
 
 ARG UID=1000
 ARG GID=1000
@@ -20,7 +23,7 @@ RUN docker-php-ext-install \
     zip \
     intl
 
-COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11 /usr/bin/composer /usr/bin/composer
 
 # Align the www-data user/group with the host user so that files created
 # inside the container (storage, bootstrap/cache, vendor, etc.) are owned
