@@ -2,22 +2,47 @@ server {
 
     listen 80;
 
-    index index.php index.html;
-
     root /var/www/html/public;
+
+    index index.php;
+
+    charset utf-8;
+
+    # Allow uploads up to 100 MB (nginx default: 1 MB, which makes larger
+    # Filament uploads fail with "413 Request Entity Too Large"). Must match
+    # upload_max_filesize / post_max_size in the PHP image.
+    client_max_body_size 100M;
+
+    add_header X-Frame-Options "SAMEORIGIN";
+    add_header X-Content-Type-Options "nosniff";
 
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }
 
-    location ~ \.php$ {
+    location = /favicon.ico { access_log off; log_not_found off; }
+    location = /robots.txt  { access_log off; log_not_found off; }
+
+    error_page 404 /index.php;
+
+    location ~ ^/index\.php(/|$) {
 
         fastcgi_pass app:9000;
 
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+
         include fastcgi_params;
 
-        fastcgi_index index.php;
+        fastcgi_hide_header X-Powered-By;
+    }
 
-        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    # Any other .php file in public/ is neither executed nor served as text.
+    location ~ \.php$ {
+        return 404;
+    }
+
+    # Never serve hidden files such as .env or .git (except .well-known).
+    location ~ /\.(?!well-known).* {
+        deny all;
     }
 }

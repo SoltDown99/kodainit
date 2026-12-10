@@ -415,6 +415,11 @@ Password: password
 
 > Change the administrator credentials immediately after the first login.
 
+Uploads up to **100 MB** are accepted (nginx `client_max_body_size` and
+PHP `upload_max_filesize` / `post_max_size`). To change the limit, edit
+`docker/nginx/default.conf` and the `uploads.ini` line in
+`docker/php/Dockerfile`, then run `docker compose up -d --build`.
+
 Database (from your machine, e.g. TablePlus or DBeaver):
 
 ```text
