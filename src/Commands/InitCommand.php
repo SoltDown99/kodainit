@@ -13,7 +13,6 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Question\Question;
 use Symfony\Component\Console\Terminal;
 use Symfony\Component\Filesystem\Filesystem;
-use Symfony\Component\String\UnicodeString;
 use KodaInit\Services\LaravelInstaller;
 use KodaInit\Services\DockerGenerator;
 use KodaInit\Services\EnvConfigurator;
@@ -24,6 +23,7 @@ use KodaInit\Services\AdminUserCreator;
 use KodaInit\Services\PortChecker;
 use KodaInit\Services\ProcessRunner;
 use KodaInit\Services\RequirementsChecker;
+use KodaInit\Support\ProjectName;
 
 class InitCommand extends Command implements SignalableCommandInterface
 {
@@ -43,16 +43,6 @@ class InitCommand extends Command implements SignalableCommandInterface
     private const DEFAULT_ADMIN_EMAIL = 'admin@koda.local';
 
     private const DEFAULT_ADMIN_PASSWORD = 'password';
-
-    /**
-     * The project name becomes the directory name and, through it, the
-     * Docker Compose project name (used for container, network, volume
-     * and image names). Compose only accepts lowercase letters, digits,
-     * "-" and "_", starting with a letter or digit.
-     */
-    private const PROJECT_NAME_PATTERN = '/^[a-z0-9][a-z0-9_-]*$/';
-
-    private const PROJECT_NAME_MAX_LENGTH = 64;
 
     /**
      * State shared with handleSignal(), which runs outside execute()'s
@@ -119,13 +109,13 @@ class InitCommand extends Command implements SignalableCommandInterface
 
         $name = (string) $input->getArgument('name');
 
-        $nameError = $this->validateProjectName($name);
+        $nameError = ProjectName::validate($name);
 
         if ($nameError !== null) {
 
             $this->writeError($output, "<error>Invalid project name '{$name}': {$nameError}</error>");
 
-            $suggestion = $this->suggestProjectName($name);
+            $suggestion = ProjectName::suggest($name);
 
             if ($suggestion !== null) {
                 $this->writeError($output, "<comment>Did you mean:</comment> {$suggestion}");
@@ -381,58 +371,6 @@ class InitCommand extends Command implements SignalableCommandInterface
         $this->writeError($output, 'Nothing was created. Fix the above and run the command again.');
 
         return false;
-    }
-
-    /**
-     * Returns a human-readable reason why $name is not a valid project
-     * name, or null if it is valid.
-     */
-    private function validateProjectName(string $name): ?string
-    {
-        if ($name === '') {
-            return 'the name cannot be empty.';
-        }
-
-        if (strlen($name) > self::PROJECT_NAME_MAX_LENGTH) {
-            return sprintf(
-                'the name cannot be longer than %d characters.',
-                self::PROJECT_NAME_MAX_LENGTH
-            );
-        }
-
-        if (str_contains($name, '/') || str_contains($name, '\\')) {
-            return 'it must be a directory name, not a path. Run the command from the folder where the project should be created.';
-        }
-
-        if (! preg_match(self::PROJECT_NAME_PATTERN, $name)) {
-            return 'use only lowercase letters, digits, "-" and "_", starting with a letter or digit.';
-        }
-
-        return null;
-    }
-
-    /**
-     * Build a valid project name from an invalid one ("My App" -> "my-app"),
-     * or null if nothing usable remains (or it is still invalid).
-     */
-    private function suggestProjectName(string $name): ?string
-    {
-        // For paths, suggest only the last segment.
-        $base = basename(str_replace('\\', '/', $name));
-
-        // Transliterate first so "ñandú" becomes "nandu" instead of losing letters.
-        $slug = strtolower((new UnicodeString($base))->ascii()->toString());
-        $slug = preg_replace('/[^a-z0-9_-]+/', '-', $slug);
-        $slug = preg_replace('/-{2,}/', '-', $slug);
-        $slug = trim($slug, '-_');
-        $slug = substr($slug, 0, self::PROJECT_NAME_MAX_LENGTH);
-        $slug = rtrim($slug, '-_');
-
-        if ($slug === '' || $slug === $name || $this->validateProjectName($slug) !== null) {
-            return null;
-        }
-
-        return $slug;
     }
 
     /**
@@ -738,8 +676,8 @@ class InitCommand extends Command implements SignalableCommandInterface
         if ($given !== null) {
 
             try {
-                $port = $this->parsePort((string) $given);
-                $this->assertPortUsable($port, $exclude, $portChecker);
+                $port = PortChecker::parse((string) $given);
+                $portChecker->assertUsable($port, $exclude);
             } catch (\RuntimeException $e) {
                 $this->writeError($output, "<error>--{$option}: {$e->getMessage()}</error>");
 
@@ -783,58 +721,14 @@ class InitCommand extends Command implements SignalableCommandInterface
                 return $proposed;
             }
 
-            $port = $this->parsePort($answer);
+            $port = PortChecker::parse($answer);
 
-            $this->assertPortUsable($port, $exclude, $portChecker);
+            $portChecker->assertUsable($port, $exclude);
 
             return $port;
         });
 
         return $helper->ask($input, $output, $question);
-    }
-
-    /**
-     * @throws \RuntimeException if the value is not a valid port number.
-     */
-    private function parsePort(string $value): int
-    {
-        $value = trim($value);
-
-        if (! ctype_digit($value)) {
-            throw new \RuntimeException('Port must be a number.');
-        }
-
-        $port = (int) $value;
-
-        if ($port < 1 || $port > 65535) {
-            throw new \RuntimeException('Port must be between 1 and 65535.');
-        }
-
-        return $port;
-    }
-
-    /**
-     * @param int[] $exclude
-     *
-     * @throws \RuntimeException if the port is taken or already assigned.
-     */
-    private function assertPortUsable(int $port, array $exclude, PortChecker $portChecker): void
-    {
-        if (in_array($port, $exclude, true)) {
-            throw new \RuntimeException(
-                "Port {$port} is already used by another service of this project."
-            );
-        }
-
-        if ($portChecker->isInUse($port)) {
-
-            $free = $portChecker->findFreePort($port + 1, $exclude);
-
-            throw new \RuntimeException(
-                "Port {$port} is already in use on this machine."
-                . ($free !== null ? " Try {$free}." : '')
-            );
-        }
     }
 
     private function askForPassword(

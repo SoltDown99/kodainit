@@ -33,6 +33,12 @@ jobs:
           ini-values: phar.readonly=0
           coverage: none
 
+      - name: Run tests
+        run: |
+          composer install --prefer-dist --no-progress
+          vendor/bin/phpunit
+
+      # Reinstall without dev dependencies (PHPUnit) so they stay out of the PHAR.
       - name: Install dependencies
         run: composer install --no-dev --prefer-dist --no-progress --optimize-autoloader
 

@@ -437,25 +437,49 @@ Password: secret
 ```text
 koda-init/
 ├── .github/workflows/
+│   ├── tests.yml      ← runs the test suite on every push and pull request
 │   └── release.yml    ← builds koda.phar on every version tag
 ├── bin/
 │   └── koda           ← CLI entrypoint
 ├── src/
 │   ├── Commands/
-│   └── Services/
+│   ├── Services/
+│   └── Support/
 ├── templates/         ← Docker / Nginx stubs copied into new projects
+├── tests/             ← PHPUnit tests (no Docker needed)
 ├── box.json           ← PHAR build configuration (Box)
 ├── koda.sh            ← run-without-installing launcher
 ├── composer.json
+├── phpunit.xml.dist
 └── README.md
 ```
 
 ---
 
+## Running the tests
+
+```bash
+composer install
+composer test        # or: vendor/bin/phpunit
+```
+
+The tests do not need Docker, network access, or free
+ports 8888/54320. External tools are replaced by small fake `docker` and
+`composer` scripts placed first in `PATH`, which record the commands they
+receive. This covers the whole `koda init` flow, including the rollback,
+without creating real containers. The only test that uses the real Docker
+CLI (`docker compose config`, to validate the generated
+`docker-compose.yml`) is skipped when Docker is not installed.
+
+GitHub Actions runs the suite on every push and pull request, and again
+before building a release.
+
+---
+
 ## Releasing (maintainers)
 
-Releases are automated. Push a version tag and GitHub Actions builds
-`koda.phar`, checks it, and attaches it to a new GitHub release:
+Releases are automated. Push a version tag and GitHub Actions runs the
+tests, builds `koda.phar`, checks it, and attaches it to a new GitHub release:
 
 ```bash
 git tag v0.2.0
@@ -485,6 +509,7 @@ php -d phar.readonly=0 box.phar compile    # output: build/koda.phar
 - [x] Host-aligned file permissions (no `sudo` on delete)
 - [x] Projects created in the caller's working directory
 - [x] Run without installing (`koda.sh` + PHAR on GitHub releases)
+- [x] Automated tests (PHPUnit) on every push
 - [ ] Global Composer installation (`composer global require`): the entrypoint already supports it; it needs the package to be published on Packagist
 
 ### v0.3.0
