@@ -547,7 +547,7 @@ Please open an issue or submit a pull request.
 
 ## License
 
-This project is open-sourced software licensed under the MIT license.
+This project is open-sourced software licensed under the [MIT license](LICENSE).
 
 ---
 

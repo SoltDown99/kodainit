@@ -4,3 +4,13 @@ bin/koda text eol=lf
 
 # Templates are copied into Linux containers (entrypoint.sh must not have CRLF).
 *.stub   text eol=lf
+
+# Not needed to run Koda Init: left out of the archives Composer downloads
+# (composer global require). The PHAR and koda.sh are built from git instead.
+/.github           export-ignore
+/tests             export-ignore
+/.gitattributes    export-ignore
+/.gitignore        export-ignore
+/box.json          export-ignore
+/koda.sh           export-ignore
+/phpunit.xml.dist  export-ignore
