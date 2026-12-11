@@ -519,7 +519,7 @@ php -d phar.readonly=0 box.phar compile    # output: build/koda.phar
 - [x] Projects created in the caller's working directory
 - [x] Run without installing (`koda.sh` + PHAR on GitHub releases)
 - [x] Automated tests (PHPUnit) on every push
-- [ ] Global Composer installation (`composer global require`): the entrypoint already supports it; it needs the package to be published on Packagist
+- [x] Global Composer installation (`composer global require soltdown99/koda-init`, published on Packagist)
 
 ### v0.3.0
 
