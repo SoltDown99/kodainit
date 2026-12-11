@@ -145,6 +145,13 @@ final class InitCommandTest extends TestCase
 
         $display = $tester->getDisplay();
 
+        $this->assertMatchesRegularExpression(
+            '/Creating Laravel 12 project: blog.*Generating Docker configuration.*Configuring environment'
+            . '.*Building Docker images.*Starting containers.*Waiting for PostgreSQL'
+            . '.*Waiting for application container.*Installing Filament 4.*Running database migrations'
+            . '.*Creating administrator account.*Project created successfully/s',
+            $display
+        );
         $this->assertStringContainsString('Project created successfully', $display);
         $this->assertStringContainsString("Application URL: http://localhost:{$appPort}", $display);
         $this->assertStringContainsString("PostgreSQL: localhost:{$dbPort}", $display);

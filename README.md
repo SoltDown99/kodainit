@@ -81,8 +81,11 @@ Some requirements are missing:
 Nothing was created. Fix the above and run the command again.
 ```
 
-> Ctrl+C rollback needs the PHP `pcntl` extension, available on Linux,
-> macOS and WSL2.
+> Optional PHP extensions, usually present on Linux, macOS and WSL2:
+> `pcntl` for the automatic rollback on Ctrl+C, and `posix` so files
+> created inside the containers belong to your user. Koda Init works
+> without them: Ctrl+C then just stops the process, and the container
+> user gets UID/GID 1000.
 
 ---
 
@@ -305,7 +308,9 @@ The same rollback runs if you interrupt the process with **Ctrl+C**
 (or it receives `SIGTERM`); the command then exits with code `130`.
 Interrupting during the interactive questions just aborts, since nothing
 has been created yet. Signal handling requires the PHP `pcntl` extension
-(available on Linux, macOS and WSL2; not on native Windows).
+(available on Linux, macOS and WSL2; not on native Windows). Without it,
+Ctrl+C stops the process without rolling back: clean up with
+`docker compose down -v --rmi local` in the project folder and delete it.
 
 To keep everything in place for debugging, pass `--keep-on-failure`:
 
@@ -462,6 +467,10 @@ koda-init/
 composer install
 composer test        # or: vendor/bin/phpunit
 ```
+
+`composer.lock` is committed, so tests, CI and the released PHAR all use
+the same dependency versions. After changing `composer.json`, run
+`composer update` and commit the updated lock file.
 
 The tests do not need Docker, network access, or free
 ports 8888/54320. External tools are replaced by small fake `docker` and

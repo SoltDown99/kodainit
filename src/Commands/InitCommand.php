@@ -2,6 +2,7 @@
 
 namespace KodaInit\Commands;
 
+use Closure;
 use Throwable;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Command\SignalableCommandInterface;
@@ -11,6 +12,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Question\Question;
+use Symfony\Component\Console\SignalRegistry\SignalRegistry;
 use Symfony\Component\Console\Terminal;
 use Symfony\Component\Filesystem\Filesystem;
 use KodaInit\Services\LaravelInstaller;
@@ -23,6 +25,7 @@ use KodaInit\Services\AdminUserCreator;
 use KodaInit\Services\PortChecker;
 use KodaInit\Services\ProcessRunner;
 use KodaInit\Services\RequirementsChecker;
+use KodaInit\Support\ProjectConfig;
 use KodaInit\Support\ProjectName;
 
 class InitCommand extends Command implements SignalableCommandInterface
@@ -48,9 +51,7 @@ class InitCommand extends Command implements SignalableCommandInterface
      * State shared with handleSignal(), which runs outside execute()'s
      * call flow when the user presses Ctrl+C.
      */
-    private ?string $projectPath = null;
-
-    private ?string $projectName = null;
+    private ?ProjectConfig $project = null;
 
     private ?DockerLauncher $dockerLauncher = null;
 
@@ -109,30 +110,13 @@ class InitCommand extends Command implements SignalableCommandInterface
 
         $name = (string) $input->getArgument('name');
 
-        $nameError = ProjectName::validate($name);
-
-        if ($nameError !== null) {
-
-            $this->writeError($output, "<error>Invalid project name '{$name}': {$nameError}</error>");
-
-            $suggestion = ProjectName::suggest($name);
-
-            if ($suggestion !== null) {
-                $this->writeError($output, "<comment>Did you mean:</comment> {$suggestion}");
-            }
-
+        if (! $this->checkProjectName($name, $output)) {
             return Command::INVALID;
         }
 
-        $workingDir  = getcwd();
-        $projectPath = $workingDir . DIRECTORY_SEPARATOR . $name;
+        $projectPath = getcwd() . DIRECTORY_SEPARATOR . $name;
 
-        if (is_dir($projectPath)) {
-
-            $this->writeError($output,
-                "<error>Directory '{$projectPath}' already exists.</error>"
-            );
-
+        if (! $this->checkTargetDirectory($projectPath, $output)) {
             return Command::FAILURE;
         }
 
@@ -142,29 +126,18 @@ class InitCommand extends Command implements SignalableCommandInterface
             return Command::FAILURE;
         }
 
-        $config = $this->resolveConfiguration($input, $output);
+        $project = $this->resolveConfiguration($input, $output, $name, $projectPath);
 
-        if ($config === null) {
+        if ($project === null) {
             return Command::FAILURE;
         }
-
-        [
-            'appPort'       => $appPort,
-            'dbPort'        => $dbPort,
-            'adminName'     => $adminName,
-            'adminEmail'    => $adminEmail,
-            'adminPassword' => $adminPassword,
-        ] = $config;
 
         // Commands run through the runner, so their output follows the
         // console verbosity (-q / --silent hide it).
         $runner = new ProcessRunner($output);
 
-        $dockerLauncher = new DockerLauncher($runner);
-
-        $this->projectPath    = $projectPath;
-        $this->projectName    = $name;
-        $this->dockerLauncher = $dockerLauncher;
+        $this->project        = $project;
+        $this->dockerLauncher = new DockerLauncher($runner);
         $this->output         = $output;
         $this->keepOnFailure  = (bool) $input->getOption('keep-on-failure');
 
@@ -173,175 +146,142 @@ class InitCommand extends Command implements SignalableCommandInterface
             // From here on, an interruption must clean up after itself.
             $this->creationStarted = true;
 
-            $output->writeln(
-                "<info>Creating Laravel 12 project: {$name}</info>"
-            );
-
-            $installer = new LaravelInstaller($runner);
-
-            $installer->install($name, $workingDir);
-
-            $output->writeln(
-                '<info>Generating Docker configuration...</info>'
-            );
-
-            $dockerGenerator = new DockerGenerator();
-
-            $dockerGenerator->generate($projectPath, $appPort, $dbPort);
-
-            $output->writeln(
-                '<info>Configuring environment...</info>'
-            );
-
-            $envConfigurator = new EnvConfigurator();
-
-            $envConfigurator->configure($projectPath, $name, $appPort, $dbPort);
-
-            $output->writeln(
-                '<info>Building Docker images...</info>'
-            );
-
-            $dockerLauncher->build($projectPath);
-
-            $output->writeln(
-                '<info>Starting containers...</info>'
-            );
-
-            $dockerLauncher->up($projectPath);
-
-            $output->writeln(
-                '<info>Waiting for PostgreSQL...</info>'
-            );
-
-            $dockerLauncher->waitForDatabase($projectPath);
-
-            $output->writeln(
-                '<info>Waiting for application container...</info>'
-            );
-
-            $dockerLauncher->waitForApp($projectPath);
-
-            $output->writeln(
-                '<info>Installing Filament 4 and admin panel...</info>'
-            );
-
-            $filamentInstaller = new FilamentInstaller($dockerLauncher);
-
-            $filamentInstaller->install($projectPath);
-
-            $output->writeln(
-                '<info>Running database migrations...</info>'
-            );
-
-            $migrationRunner = new MigrationRunner($dockerLauncher);
-
-            $migrationRunner->migrate($projectPath);
-
-            $output->writeln(
-                '<info>Creating administrator account...</info>'
-            );
-
-            $adminUserCreator = new AdminUserCreator($dockerLauncher);
-
-            $adminUserCreator->create(
-                $projectPath,
-                $adminName,
-                $adminEmail,
-                $adminPassword
-            );
-
-            $output->writeln('');
-            $output->writeln(
-                '<fg=green>✓ Project created successfully.</>'
-            );
-            $output->writeln('');
-
-            $output->writeln(
-                "<comment>Project:</comment> {$name}"
-            );
-
-            $output->writeln(
-                '<comment>Laravel:</comment> 12'
-            );
-
-            $output->writeln(
-                '<comment>PHP:</comment> 8.4'
-            );
-
-            $output->writeln(
-                '<comment>Database:</comment> PostgreSQL 17'
-            );
-
-            $output->writeln(
-                '<comment>Web Server:</comment> Nginx'
-            );
-
-            $output->writeln(
-                '<comment>Admin Panel:</comment> Filament 4'
-            );
-
-            $output->writeln('');
-
-            $output->writeln(
-                "<info>Application URL:</info> http://localhost:{$appPort}"
-            );
-
-            $output->writeln(
-                "<info>Admin Panel:</info> http://localhost:{$appPort}/admin"
-            );
-
-            $output->writeln(
-                "<info>PostgreSQL:</info> localhost:{$dbPort} (database: laravel, user: laravel, password: secret)"
-            );
-
-            $output->writeln(
-                "<info>Admin Name:</info> {$adminName}"
-            );
-
-            $output->writeln(
-                "<info>Admin Email:</info> {$adminEmail}"
-            );
-
-            if ($adminPassword === self::DEFAULT_ADMIN_PASSWORD) {
-                $output->writeln(
-                    "<info>Admin Password:</info> {$adminPassword}"
-                );
-            } else {
-                $output->writeln(
-                    '<info>Admin Password:</info> (the one you entered)'
-                );
+            foreach ($this->creationSteps($project, $runner, $this->dockerLauncher) as $message => $step) {
+                $output->writeln("<info>{$message}</info>");
+                $step();
             }
-
-            $output->writeln('');
 
             $this->creationStarted = false;
 
-            return Command::SUCCESS;
-
         } catch (Throwable $e) {
 
-            $output->writeln('');
-
-            $this->writeError($output,
-                '<error>Project creation failed.</error>'
-            );
-
-            $output->writeln('');
-
-            $this->writeError($output,
-                '<comment>Exception:</comment> ' . get_class($e)
-            );
-
-            $this->writeError($output,
-                "<error>{$e->getMessage()}</error>"
-            );
-
-            $output->writeln('');
+            $this->reportFailure($e, $output);
 
             $this->cleanUpAfterFailure();
 
             return Command::FAILURE;
         }
+
+        $this->printSummary($project, $output);
+
+        return Command::SUCCESS;
+    }
+
+    /**
+     * The steps that create the project, in order, keyed by the progress
+     * message printed before each one. Any step may throw; the caller then
+     * rolls back what the previous steps created.
+     *
+     * @return array<string, Closure(): void>
+     */
+    private function creationSteps(
+        ProjectConfig $project,
+        ProcessRunner $runner,
+        DockerLauncher $docker
+    ): array {
+
+        return [
+            "Creating Laravel 12 project: {$project->name}" => fn () => (new LaravelInstaller($runner))
+                ->install($project->name, $project->parentDirectory()),
+
+            'Generating Docker configuration...' => fn () => (new DockerGenerator())
+                ->generate($project->path, $project->appPort, $project->dbPort),
+
+            'Configuring environment...' => fn () => (new EnvConfigurator())
+                ->configure($project->path, $project->name, $project->appPort, $project->dbPort),
+
+            'Building Docker images...' => fn () => $docker->build($project->path),
+
+            'Starting containers...' => fn () => $docker->up($project->path),
+
+            'Waiting for PostgreSQL...' => fn () => $docker->waitForDatabase($project->path),
+
+            'Waiting for application container...' => fn () => $docker->waitForApp($project->path),
+
+            'Installing Filament 4 and admin panel...' => fn () => (new FilamentInstaller($docker))
+                ->install($project->path),
+
+            'Running database migrations...' => fn () => (new MigrationRunner($docker))
+                ->migrate($project->path),
+
+            'Creating administrator account...' => fn () => (new AdminUserCreator($docker))
+                ->create($project->path, $project->adminName, $project->adminEmail, $project->adminPassword),
+        ];
+    }
+
+    private function checkProjectName(string $name, OutputInterface $output): bool
+    {
+        $error = ProjectName::validate($name);
+
+        if ($error === null) {
+            return true;
+        }
+
+        $this->writeError($output, "<error>Invalid project name '{$name}': {$error}</error>");
+
+        $suggestion = ProjectName::suggest($name);
+
+        if ($suggestion !== null) {
+            $this->writeError($output, "<comment>Did you mean:</comment> {$suggestion}");
+        }
+
+        return false;
+    }
+
+    /**
+     * The project directory must not exist: the rollback deletes it, so
+     * it must only ever contain what this run created.
+     */
+    private function checkTargetDirectory(string $projectPath, OutputInterface $output): bool
+    {
+        if (! is_dir($projectPath)) {
+            return true;
+        }
+
+        $this->writeError($output, "<error>Directory '{$projectPath}' already exists.</error>");
+
+        return false;
+    }
+
+    private function printSummary(ProjectConfig $project, OutputInterface $output): void
+    {
+        $url = "http://localhost:{$project->appPort}";
+
+        $password = $project->adminPassword === self::DEFAULT_ADMIN_PASSWORD
+            ? $project->adminPassword
+            : '(the one you entered)';
+
+        $output->writeln([
+            '',
+            '<fg=green>✓ Project created successfully.</>',
+            '',
+            "<comment>Project:</comment> {$project->name}",
+            '<comment>Laravel:</comment> 12',
+            '<comment>PHP:</comment> 8.4',
+            '<comment>Database:</comment> PostgreSQL 17',
+            '<comment>Web Server:</comment> Nginx',
+            '<comment>Admin Panel:</comment> Filament 4',
+            '',
+            "<info>Application URL:</info> {$url}",
+            "<info>Admin Panel:</info> {$url}/admin",
+            "<info>PostgreSQL:</info> localhost:{$project->dbPort} (database: laravel, user: laravel, password: secret)",
+            "<info>Admin Name:</info> {$project->adminName}",
+            "<info>Admin Email:</info> {$project->adminEmail}",
+            "<info>Admin Password:</info> {$password}",
+            '',
+        ]);
+    }
+
+    private function reportFailure(Throwable $e, OutputInterface $output): void
+    {
+        $output->writeln('');
+        $this->writeError($output, '<error>Project creation failed.</error>');
+        $output->writeln('');
+        $this->writeError($output, [
+            '<comment>Exception:</comment> ' . get_class($e),
+            "<error>{$e->getMessage()}</error>",
+        ]);
+        $output->writeln('');
     }
 
     /**
@@ -394,6 +334,13 @@ class InitCommand extends Command implements SignalableCommandInterface
 
     public function getSubscribedSignals(): array
     {
+        // Without the pcntl extension (e.g. PHP on Windows) Symfony cannot
+        // handle signals, and the SIG* constants do not even exist. Ctrl+C
+        // then just stops the process, without the automatic rollback.
+        if (! SignalRegistry::isSupported()) {
+            return [];
+        }
+
         return [\SIGINT, \SIGTERM];
     }
 
@@ -448,7 +395,7 @@ class InitCommand extends Command implements SignalableCommandInterface
 
         if ($this->keepOnFailure) {
             $this->writeError($this->output,
-                "<comment>--keep-on-failure set: leaving '{$this->projectPath}' and its containers in place.</comment>"
+                "<comment>--keep-on-failure set: leaving '{$this->project?->path}' and its containers in place.</comment>"
             );
             $this->printManualCleanupHint();
 
@@ -458,7 +405,7 @@ class InitCommand extends Command implements SignalableCommandInterface
         $this->rollingBack = true;
 
         try {
-            $this->rollback($this->projectPath, $this->dockerLauncher, $this->output);
+            $this->rollback($this->project->path, $this->dockerLauncher, $this->output);
         } finally {
             $this->rollingBack = false;
         }
@@ -466,12 +413,14 @@ class InitCommand extends Command implements SignalableCommandInterface
 
     private function printManualCleanupHint(): void
     {
-        if ($this->projectPath === null || ! is_dir($this->projectPath)) {
+        $project = $this->project;
+
+        if ($project === null || ! is_dir($project->path)) {
             return;
         }
 
         $this->writeError($this->output,
-            "<comment>Clean up manually with:</comment> cd {$this->projectPath} && docker compose down -v --rmi local && cd .. && rm -rf {$this->projectName}"
+            "<comment>Clean up manually with:</comment> cd {$project->path} && docker compose down -v --rmi local && cd .. && rm -rf {$project->name}"
         );
         $this->output?->writeln('');
     }
@@ -537,13 +486,13 @@ class InitCommand extends Command implements SignalableCommandInterface
      * Resolve project configuration values.
      *
      * Returns null on invalid input (an error has already been printed).
-     *
-     * @return array{appPort:int,dbPort:int,adminName:string,adminEmail:string,adminPassword:string}|null
      */
     private function resolveConfiguration(
         InputInterface $input,
-        OutputInterface $output
-    ): ?array {
+        OutputInterface $output,
+        string $name,
+        string $projectPath
+    ): ?ProjectConfig {
 
         $interactive = (bool) $input->getOption('interactive');
 
@@ -576,13 +525,15 @@ class InitCommand extends Command implements SignalableCommandInterface
         }
 
         if (! $interactive) {
-            return [
-                'appPort'       => $appPort,
-                'dbPort'        => $dbPort,
-                'adminName'     => self::DEFAULT_ADMIN_NAME,
-                'adminEmail'    => self::DEFAULT_ADMIN_EMAIL,
-                'adminPassword' => self::DEFAULT_ADMIN_PASSWORD,
-            ];
+            return new ProjectConfig(
+                name: $name,
+                path: $projectPath,
+                appPort: $appPort,
+                dbPort: $dbPort,
+                adminName: self::DEFAULT_ADMIN_NAME,
+                adminEmail: self::DEFAULT_ADMIN_EMAIL,
+                adminPassword: self::DEFAULT_ADMIN_PASSWORD,
+            );
         }
 
         // Admin name
@@ -640,13 +591,15 @@ class InitCommand extends Command implements SignalableCommandInterface
 
         $output->writeln('');
 
-        return [
-            'appPort'       => $appPort,
-            'dbPort'        => $dbPort,
-            'adminName'     => $adminName,
-            'adminEmail'    => $adminEmail,
-            'adminPassword' => $adminPassword,
-        ];
+        return new ProjectConfig(
+            name: $name,
+            path: $projectPath,
+            appPort: $appPort,
+            dbPort: $dbPort,
+            adminName: $adminName,
+            adminEmail: $adminEmail,
+            adminPassword: $adminPassword,
+        );
     }
 
     /**

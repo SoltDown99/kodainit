@@ -13,6 +13,10 @@
   "require-dev": {
     "phpunit/phpunit": "^13.5"
   },
+  "suggest": {
+    "ext-pcntl": "Automatic rollback when project creation is interrupted with Ctrl+C",
+    "ext-posix": "Files created inside the containers owned by your user instead of UID 1000 (Linux)"
+  },
   "autoload": {
     "psr-4": {
       "KodaInit\\": "src/"

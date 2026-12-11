@@ -1,3 +1,6 @@
 # Shell scripts and the CLI entrypoint must keep LF line endings to run.
 *.sh     text eol=lf
 bin/koda text eol=lf
+
+# Templates are copied into Linux containers (entrypoint.sh must not have CRLF).
+*.stub   text eol=lf
