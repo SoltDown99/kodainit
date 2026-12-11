@@ -8,6 +8,7 @@ use Symfony\Component\Console\Command\SignalableCommandInterface;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Question\Question;
 use Symfony\Component\Console\Terminal;
@@ -21,6 +22,7 @@ use KodaInit\Services\MigrationRunner;
 use KodaInit\Services\FilamentInstaller;
 use KodaInit\Services\AdminUserCreator;
 use KodaInit\Services\PortChecker;
+use KodaInit\Services\ProcessRunner;
 use KodaInit\Services\RequirementsChecker;
 
 class InitCommand extends Command implements SignalableCommandInterface
@@ -121,12 +123,12 @@ class InitCommand extends Command implements SignalableCommandInterface
 
         if ($nameError !== null) {
 
-            $output->writeln("<error>Invalid project name '{$name}': {$nameError}</error>");
+            $this->writeError($output, "<error>Invalid project name '{$name}': {$nameError}</error>");
 
             $suggestion = $this->suggestProjectName($name);
 
             if ($suggestion !== null) {
-                $output->writeln("<comment>Did you mean:</comment> {$suggestion}");
+                $this->writeError($output, "<comment>Did you mean:</comment> {$suggestion}");
             }
 
             return Command::INVALID;
@@ -137,7 +139,7 @@ class InitCommand extends Command implements SignalableCommandInterface
 
         if (is_dir($projectPath)) {
 
-            $output->writeln(
+            $this->writeError($output,
                 "<error>Directory '{$projectPath}' already exists.</error>"
             );
 
@@ -164,7 +166,11 @@ class InitCommand extends Command implements SignalableCommandInterface
             'adminPassword' => $adminPassword,
         ] = $config;
 
-        $dockerLauncher = new DockerLauncher();
+        // Commands run through the runner, so their output follows the
+        // console verbosity (-q / --silent hide it).
+        $runner = new ProcessRunner($output);
+
+        $dockerLauncher = new DockerLauncher($runner);
 
         $this->projectPath    = $projectPath;
         $this->projectName    = $name;
@@ -181,7 +187,7 @@ class InitCommand extends Command implements SignalableCommandInterface
                 "<info>Creating Laravel 12 project: {$name}</info>"
             );
 
-            $installer = new LaravelInstaller();
+            $installer = new LaravelInstaller($runner);
 
             $installer->install($name, $workingDir);
 
@@ -229,7 +235,7 @@ class InitCommand extends Command implements SignalableCommandInterface
                 '<info>Installing Filament 4 and admin panel...</info>'
             );
 
-            $filamentInstaller = new FilamentInstaller();
+            $filamentInstaller = new FilamentInstaller($dockerLauncher);
 
             $filamentInstaller->install($projectPath);
 
@@ -237,7 +243,7 @@ class InitCommand extends Command implements SignalableCommandInterface
                 '<info>Running database migrations...</info>'
             );
 
-            $migrationRunner = new MigrationRunner();
+            $migrationRunner = new MigrationRunner($dockerLauncher);
 
             $migrationRunner->migrate($projectPath);
 
@@ -245,7 +251,7 @@ class InitCommand extends Command implements SignalableCommandInterface
                 '<info>Creating administrator account...</info>'
             );
 
-            $adminUserCreator = new AdminUserCreator();
+            $adminUserCreator = new AdminUserCreator($dockerLauncher);
 
             $adminUserCreator->create(
                 $projectPath,
@@ -326,17 +332,17 @@ class InitCommand extends Command implements SignalableCommandInterface
 
             $output->writeln('');
 
-            $output->writeln(
+            $this->writeError($output,
                 '<error>Project creation failed.</error>'
             );
 
             $output->writeln('');
 
-            $output->writeln(
+            $this->writeError($output,
                 '<comment>Exception:</comment> ' . get_class($e)
             );
 
-            $output->writeln(
+            $this->writeError($output,
                 "<error>{$e->getMessage()}</error>"
             );
 
@@ -363,16 +369,16 @@ class InitCommand extends Command implements SignalableCommandInterface
         }
 
         $output->writeln('');
-        $output->writeln('<error>Some requirements are missing:</error>');
+        $this->writeError($output, '<error>Some requirements are missing:</error>');
         $output->writeln('');
 
         foreach ($problems as $problem) {
-            $output->writeln("  <fg=red>✗</> {$problem['problem']}");
-            $output->writeln("    <comment>→ {$problem['hint']}</comment>");
+            $this->writeError($output, "  <fg=red>✗</> {$problem['problem']}");
+            $this->writeError($output, "    <comment>→ {$problem['hint']}</comment>");
         }
 
         $output->writeln('');
-        $output->writeln('Nothing was created. Fix the above and run the command again.');
+        $this->writeError($output, 'Nothing was created. Fix the above and run the command again.');
 
         return false;
     }
@@ -429,6 +435,25 @@ class InitCommand extends Command implements SignalableCommandInterface
         return $slug;
     }
 
+    /**
+     * Write an error, or what the user must do about it, to stderr. Shown
+     * even with --quiet ("only errors are displayed"); hidden by --silent.
+     *
+     * @param string|iterable<string> $message
+     */
+    private function writeError(?OutputInterface $output, string|iterable $message): void
+    {
+        if ($output === null) {
+            return;
+        }
+
+        $errorOutput = $output instanceof ConsoleOutputInterface
+            ? $output->getErrorOutput()
+            : $output;
+
+        $errorOutput->writeln($message, OutputInterface::VERBOSITY_QUIET);
+    }
+
     public function getSubscribedSignals(): array
     {
         return [\SIGINT, \SIGTERM];
@@ -449,7 +474,7 @@ class InitCommand extends Command implements SignalableCommandInterface
         // `docker compose down`, and the rollback continues.)
         if ($this->rollingBack) {
             $output?->writeln('');
-            $output?->writeln('<error>Rollback interrupted. Some resources may remain.</error>');
+            $this->writeError($output, '<error>Rollback interrupted. Some resources may remain.</error>');
             $this->printManualCleanupHint();
 
             return self::EXIT_INTERRUPTED;
@@ -467,7 +492,7 @@ class InitCommand extends Command implements SignalableCommandInterface
 
         $output?->writeln('');
         $output?->writeln('');
-        $output?->writeln('<error>Interrupted by user.</error>');
+        $this->writeError($output, '<error>Interrupted by user.</error>');
         $output?->writeln('');
 
         $this->cleanUpAfterFailure();
@@ -484,7 +509,7 @@ class InitCommand extends Command implements SignalableCommandInterface
         $this->creationStarted = false;
 
         if ($this->keepOnFailure) {
-            $this->output?->writeln(
+            $this->writeError($this->output,
                 "<comment>--keep-on-failure set: leaving '{$this->projectPath}' and its containers in place.</comment>"
             );
             $this->printManualCleanupHint();
@@ -507,7 +532,7 @@ class InitCommand extends Command implements SignalableCommandInterface
             return;
         }
 
-        $this->output?->writeln(
+        $this->writeError($this->output,
             "<comment>Clean up manually with:</comment> cd {$this->projectPath} && docker compose down -v --rmi local && cd .. && rm -rf {$this->projectName}"
         );
         $this->output?->writeln('');
@@ -544,7 +569,7 @@ class InitCommand extends Command implements SignalableCommandInterface
             $output->writeln('<info>  Stopping containers and removing volumes...</info>');
 
             if (! $dockerLauncher->down($projectPath)) {
-                $output->writeln(
+                $this->writeError($output,
                     '<comment>  Could not run "docker compose down". Some containers, volumes or images may remain.</comment>'
                 );
             }
@@ -555,10 +580,10 @@ class InitCommand extends Command implements SignalableCommandInterface
         try {
             $this->removeDirectory($projectPath);
         } catch (Throwable $e) {
-            $output->writeln(
+            $this->writeError($output,
                 "<comment>  Could not delete '{$projectPath}': {$e->getMessage()}</comment>"
             );
-            $output->writeln(
+            $this->writeError($output,
                 "<comment>  Remove it manually (it may need sudo if files are owned by root).</comment>"
             );
             $output->writeln('');
@@ -716,7 +741,7 @@ class InitCommand extends Command implements SignalableCommandInterface
                 $port = $this->parsePort((string) $given);
                 $this->assertPortUsable($port, $exclude, $portChecker);
             } catch (\RuntimeException $e) {
-                $output->writeln("<error>--{$option}: {$e->getMessage()}</error>");
+                $this->writeError($output, "<error>--{$option}: {$e->getMessage()}</error>");
 
                 return null;
             }
@@ -727,7 +752,7 @@ class InitCommand extends Command implements SignalableCommandInterface
         $proposed = $portChecker->findFreePort($default, $exclude);
 
         if ($proposed === null) {
-            $output->writeln(
+            $this->writeError($output,
                 "<error>No free port found near {$default} for {$label}. Choose one with --{$option}.</error>"
             );
 

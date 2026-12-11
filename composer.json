@@ -7,7 +7,7 @@
     "php": "^8.4",
     "symfony/console": "^7.3",
     "symfony/process": "^7.3",
-    "symfony/filesystem": "^7.3",
+    "symfony/filesystem": "^7.4.23",
     "symfony/string": "^7.3"
   },
   "autoload": {

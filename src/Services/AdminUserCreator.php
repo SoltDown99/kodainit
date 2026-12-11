@@ -2,8 +2,6 @@
 
 namespace KodaInit\Services;
 
-use Symfony\Component\Process\Process;
-
 class AdminUserCreator
 {
     /**
@@ -28,6 +26,11 @@ class AdminUserCreator
         );
         PHP;
 
+    public function __construct(
+        private readonly DockerLauncher $docker
+    ) {
+    }
+
     public function create(
         string $projectPath,
         string $name = 'Administrator',
@@ -35,33 +38,16 @@ class AdminUserCreator
         string $password = 'password'
     ): void {
 
-        $process = new Process(
-            [
-                'docker',
-                'compose',
-                'exec',
-                '-T',
-                '--user',
-                'www-data',
-                // "-e NAME" without "=value": Compose takes the value from
-                // its own environment (set below), so it is not in argv.
-                '-e', 'KODA_ADMIN_NAME',
-                '-e', 'KODA_ADMIN_EMAIL',
-                '-e', 'KODA_ADMIN_PASSWORD',
-                'app',
-                'php',
-                'artisan',
-                'tinker',
-                '--execute=' . self::TINKER_CODE,
-            ],
+        // Values travel as environment variables (see DockerLauncher::exec()),
+        // never on the command line.
+        $this->docker->exec(
             $projectPath,
+            ['php', 'artisan', 'tinker', '--execute=' . self::TINKER_CODE],
             [
                 'KODA_ADMIN_NAME'     => $name,
                 'KODA_ADMIN_EMAIL'    => $email,
                 'KODA_ADMIN_PASSWORD' => $password,
             ]
         );
-
-        $process->mustRun();
     }
 }

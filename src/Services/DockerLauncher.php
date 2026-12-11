@@ -2,39 +2,61 @@
 
 namespace KodaInit\Services;
 
-use Symfony\Component\Process\Process;
-
 class DockerLauncher
 {
+    /** Service name of the PHP container in docker-compose.yml. */
+    private const APP_SERVICE = 'app';
+
+    /** User commands run as inside the app container (aligned with the host user). */
+    private const APP_USER = 'www-data';
+
+    public function __construct(
+        private readonly ProcessRunner $runner
+    ) {
+    }
+
     public function build(string $projectPath): void
     {
-        $process = new Process([
-            'docker',
-            'compose',
-            'build'
-        ], $projectPath);
-
-        $process->setTimeout(null);
-
-        $process->mustRun(function ($type, $buffer) {
-            echo $buffer;
-        });
+        $this->compose($projectPath, ['build']);
     }
 
     public function up(string $projectPath): void
     {
-        $process = new Process([
-            'docker',
-            'compose',
-            'up',
-            '-d'
-        ], $projectPath);
+        $this->compose($projectPath, ['up', '-d']);
+    }
 
-        $process->setTimeout(null);
+    /**
+     * Run a command inside the app container as www-data, so files it
+     * creates belong to the host user.
+     *
+     * $env values are passed as "-e NAME" without the value: Compose takes
+     * it from its own environment, so values (e.g. passwords) never appear
+     * on the command line or in `ps`.
+     *
+     * @param list<string>         $command
+     * @param array<string,string> $env
+     */
+    public function exec(string $projectPath, array $command, array $env = []): void
+    {
+        $envFlags = [];
 
-        $process->mustRun(function ($type, $buffer) {
-            echo $buffer;
-        });
+        foreach (array_keys($env) as $name) {
+            $envFlags[] = '-e';
+            $envFlags[] = $name;
+        }
+
+        $this->runner->run(
+            [
+                'docker', 'compose', 'exec',
+                '-T',
+                '--user', self::APP_USER,
+                ...$envFlags,
+                self::APP_SERVICE,
+                ...$command,
+            ],
+            $projectPath,
+            $env
+        );
     }
 
     /**
@@ -44,25 +66,11 @@ class DockerLauncher
      */
     public function down(string $projectPath): bool
     {
-        $process = new Process([
-            'docker',
-            'compose',
-            'down',
-            '--volumes',
-            '--remove-orphans',
-            '--rmi',
-            'local',
-        ], $projectPath);
-
-        $process->setTimeout(120);
-
-        try {
-            $process->run();
-        } catch (\Throwable) {
-            return false;
-        }
-
-        return $process->isSuccessful();
+        return $this->runner->capture(
+            ['docker', 'compose', 'down', '--volumes', '--remove-orphans', '--rmi', 'local'],
+            $projectPath,
+            120
+        )->isSuccessful();
     }
 
     public function waitForDatabase(
@@ -74,20 +82,9 @@ class DockerLauncher
 
         while (true) {
 
-            $process = new Process([
-                'docker',
-                'compose',
-                'ps',
-                '--status',
-                'running',
-                '--format',
-                'json',
-                'postgres',
-            ], $projectPath);
-
-            $process->run();
-
-            $health = $this->parseHealth($process->getOutput());
+            $health = $this->parseHealth(
+                $this->serviceStatus($projectPath, 'postgres')
+            );
 
             if ($health === 'healthy') {
                 return;
@@ -115,22 +112,7 @@ class DockerLauncher
 
         while (true) {
 
-            $process = new Process([
-                'docker',
-                'compose',
-                'ps',
-                '--status',
-                'running',
-                '--format',
-                'json',
-                'app',
-            ], $projectPath);
-
-            $process->run();
-
-            $output = trim($process->getOutput());
-
-            if ($output !== '') {
+            if (trim($this->serviceStatus($projectPath, self::APP_SERVICE)) !== '') {
                 return;
             }
 
@@ -142,6 +124,26 @@ class DockerLauncher
 
             sleep(2);
         }
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    private function compose(string $projectPath, array $arguments): void
+    {
+        $this->runner->run(['docker', 'compose', ...$arguments], $projectPath);
+    }
+
+    /**
+     * JSON from `docker compose ps` for a running service, or '' if it is
+     * not running.
+     */
+    private function serviceStatus(string $projectPath, string $service): string
+    {
+        return $this->runner->capture(
+            ['docker', 'compose', 'ps', '--status', 'running', '--format', 'json', $service],
+            $projectPath
+        )->getOutput();
     }
 
     /**
